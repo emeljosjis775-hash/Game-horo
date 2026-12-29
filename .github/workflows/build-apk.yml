@@ -25,7 +25,7 @@ jobs:
       - name: Build
         run: |
           [ -f .env ] || cp .env.example .env
-          gradle assembleDebug --stacktrace
+          gradle assembleDebug
       - uses: actions/upload-artifact@v4
         with:
           name: game-horo-apk
