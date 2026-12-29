@@ -154,6 +154,7 @@ class GameSimulation(
     // Player stats & state
     var hp = 100f
     var stamina = 100f
+    private var exhausted = false
     var battery = 100f
     var flashlightOn = true
     var crouching = false
@@ -211,7 +212,7 @@ class GameSimulation(
     fun applyLookDelta(dx: Float, dy: Float, sensitivity: Float) {
         if (phase != MatchPhase.PLAYING || downed) return
         val factor = 0.22f * sensitivity
-        playerYaw = (playerYaw + dx * factor) % 360f
+        playerYaw = (playerYaw - dx * factor) % 360f
         playerPitch = (playerPitch - dy * factor).coerceIn(-72f, 72f)
     }
 
@@ -444,6 +445,9 @@ class GameSimulation(
 
         updateWeather(dt)
 
+        // Slow recovery while hiding, capped so hiding is not a full heal
+        if (hidden && !downed && hp < 60f) hp = (hp + dt * 3f).coerceAtMost(60f)
+
         if (phase != MatchPhase.PLAYING) {
             audio?.mood = MusicMood.EXPLORE
             audio?.monsterProximity = 0f
@@ -505,7 +509,9 @@ class GameSimulation(
         val mag = sqrt(mx * mx + my * my)
         val moving = mag > 0.08f
 
-        sprinting = sprintHeld && moving && !crouching && stamina > 3f
+        // Exhaustion: after running out, stamina must recover before sprinting again
+        if (stamina <= 1f) exhausted = true else if (stamina >= 25f) exhausted = false
+        sprinting = sprintHeld && moving && !crouching && !exhausted
         val baseSpeed = when {
             crouching -> 2.15f
             sprinting -> 6.35f
@@ -669,6 +675,8 @@ class GameSimulation(
     }
 
     private fun updateMonsters(dt: Float) {
+        // Tension rises: each ritual relic found makes monsters 6% faster
+        val rage = 1f + countRelics() * 0.06f
         for (m in monsters) {
             m.attackCooldown = (m.attackCooldown - dt).coerceAtLeast(0f)
             if (m.stunTimer > 0f) {
@@ -700,7 +708,7 @@ class GameSimulation(
             val speed: Float
             when (m.aiState) {
                 MonsterAIState.PATROL -> {
-                    speed = m.type.baseSpeed * difficulty.speedMult
+                    speed = m.type.baseSpeed * difficulty.speedMult * rage
                     val wp = WorldMap.patrolWaypoints[m.waypointIndex % WorldMap.patrolWaypoints.size]
                     m.targetX = wp.x
                     m.targetZ = wp.z
@@ -709,7 +717,7 @@ class GameSimulation(
                     }
                 }
                 MonsterAIState.INVESTIGATE -> {
-                    speed = m.type.baseSpeed * 1.18f * difficulty.speedMult
+                    speed = m.type.baseSpeed * 1.18f * difficulty.speedMult * rage
                     m.searchTimer -= dt
                     if (sqrt((m.x - m.targetX) * (m.x - m.targetX) + (m.z - m.targetZ) * (m.z - m.targetZ)) < 2.0f || m.searchTimer <= 0f) {
                         m.aiState = MonsterAIState.SEARCH
@@ -717,7 +725,7 @@ class GameSimulation(
                     }
                 }
                 MonsterAIState.CHASE -> {
-                    speed = m.type.chaseSpeed * difficulty.speedMult
+                    speed = m.type.chaseSpeed * difficulty.speedMult * rage
                     if (dist < 1.95f && m.attackCooldown <= 0f && !hidden && !downed) {
                         m.aiState = MonsterAIState.ATTACK
                         performMonsterAttack(m)
@@ -729,7 +737,7 @@ class GameSimulation(
                     m.stunTimer = 1.65f
                 }
                 MonsterAIState.SEARCH -> {
-                    speed = m.type.baseSpeed * 0.85f
+                    speed = m.type.baseSpeed * 0.85f * difficulty.speedMult * rage
                     m.searchTimer -= dt
                     m.yaw += dt * 75f
                     if (m.searchTimer <= 0f) {
