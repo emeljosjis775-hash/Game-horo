@@ -25,7 +25,9 @@ enum class TextureId {
     OBSIDIAN_RUNE,
     TREE_BARK,
     FOLIAGE,
-    RUSTED_IRON
+    RUSTED_IRON,
+    FABRIC_BED,
+    SURVIVOR_JACKET
 }
 
 data class Vec3(val x: Float, val y: Float, val z: Float) {
@@ -69,6 +71,23 @@ data class WorldRamp(
     val texture: TextureId = TextureId.WOOD_PLANK
 )
 
+/** Angled visual roof slab (for realistic sloped gable roofs on huts & Rumah Tua). */
+data class WorldRoofPanel(
+    val cx: Float,
+    val cy: Float,
+    val cz: Float,
+    val sx: Float,
+    val sy: Float,
+    val sz: Float,
+    val yawDeg: Float = 0f,
+    val pitchDeg: Float = 0f,
+    val rollDeg: Float = 0f,
+    val texture: TextureId = TextureId.WOOD_PLANK,
+    val tintR: Float = 0.52f,
+    val tintG: Float = 0.44f,
+    val tintB: Float = 0.38f
+)
+
 data class PointLightDef(
     val id: String,
     val x: Float,
@@ -83,6 +102,12 @@ data class PointLightDef(
     val requiresGenerator: Boolean = false
 )
 
+enum class WeaponType(val displayName: String, val damage: Int, val range: Float, val cooldownSec: Float, val staminaCost: Float, val stunSec: Float) {
+    MACHETE("Parang Tua", 28, 3.3f, 0.58f, 12f, 1.4f),
+    SPEAR("Tombak Besi", 44, 4.4f, 0.72f, 16f, 2.0f),
+    SALT_LANTERN("Lentera Suci", 62, 7.8f, 1.15f, 22f, 2.7f)
+}
+
 enum class ItemType(val displayName: String, val isKeyItem: Boolean, val description: String) {
     BATTERY("Baterai Senter", false, "Mengisi ulang daya senter (+55%)"),
     MEDKIT("Kotak Medis", false, "Memulihkan luka dan stamina (+55 HP)"),
@@ -92,7 +117,9 @@ enum class ItemType(val displayName: String, val isKeyItem: Boolean, val descrip
     RELIC_BONE("Jimat Tulang", true, "Relik ritual kuno kedua"),
     RELIC_ASH("Jimat Abu", true, "Relik ritual kuno ketiga"),
     LORE_DOCTOR("Catatan Dokter", false, "Arsip misterius dari Rumah Sakit"),
-    LORE_VILLAGE("Lentera Tua", false, "Relik sampingan di Hutan Gelap")
+    LORE_VILLAGE("Lentera Tua", false, "Relik sampingan di Hutan Gelap"),
+    WEAPON_SPEAR("Tombak Besi", true, "Senjata jarak jauh kuat & memukul mundur monster"),
+    WEAPON_SALT_LANTERN("Lentera Suci", true, "Memancarkan cahaya suci yang membakar monster")
 }
 
 data class WorldItem(
@@ -104,6 +131,8 @@ data class WorldItem(
     val zone: MapZone
 )
 
+enum class HidingSpotType { WARDROBE, UNDER_BED }
+
 data class HidingSpot(
     val id: String,
     val x: Float,
@@ -111,7 +140,9 @@ data class HidingSpot(
     val z: Float,
     val exitX: Float,
     val exitZ: Float,
-    val label: String
+    val label: String,
+    val spotType: HidingSpotType = HidingSpotType.WARDROBE,
+    val lookYaw: Float = 180f
 )
 
 data class InteractableStation(
@@ -147,6 +178,7 @@ object WorldMap {
 
     val boxes: List<WorldBox>
     val ramps: List<WorldRamp>
+    val roofPanels: List<WorldRoofPanel>
     val lights: List<PointLightDef>
     val items: List<WorldItem>
     val hidingSpots: List<HidingSpot>
@@ -157,6 +189,7 @@ object WorldMap {
     init {
         val b = mutableListOf<WorldBox>()
         val r = mutableListOf<WorldRamp>()
+        val rp = mutableListOf<WorldRoofPanel>()
         val l = mutableListOf<PointLightDef>()
         val t = mutableListOf<Vec3>()
 
@@ -214,26 +247,159 @@ object WorldMap {
         addWall("b_west", -76f, 0f, -76f, -74f, 7f, 76f, TextureId.CONCRETE_DARK, 0.2f, 0.4f)
         addWall("b_east", 74f, 0f, -76f, 76f, 7f, 76f, TextureId.CONCRETE_DARK, 0.2f, 0.4f)
 
+        fun addBed(
+            id: String,
+            cx: Float,
+            floorY: Float,
+            cz: Float,
+            alongX: Boolean,
+            frameTex: TextureId = TextureId.WOOD_PLANK,
+            blanketR: Float = 0.56f,
+            blanketG: Float = 0.24f,
+            blanketB: Float = 0.24f
+        ) {
+            val len = 2.4f
+            val wid = 1.25f
+            val hx = if (alongX) len * 0.5f else wid * 0.5f
+            val hz = if (alongX) wid * 0.5f else len * 0.5f
+            val legW = 0.08f
+            val legTop = floorY + 0.68f
+            // 4 thin legs leaving hollow underneath clearance (y: floorY..floorY+0.68)
+            addWall("${id}_leg1", cx - hx, floorY, cz - hz, cx - hx + legW, legTop, cz - hz + legW, frameTex, blocksSight = false)
+            addWall("${id}_leg2", cx + hx - legW, floorY, cz - hz, cx + hx, legTop, cz - hz + legW, frameTex, blocksSight = false)
+            addWall("${id}_leg3", cx - hx, floorY, cz + hz - legW, cx - hx + legW, legTop, cz + hz, frameTex, blocksSight = false)
+            addWall("${id}_leg4", cx + hx - legW, floorY, cz + hz - legW, cx + hx, legTop, cz + hz, frameTex, blocksSight = false)
+            // Elevated bed frame & mattress (non-blocking under-bed space so camera can see out clearly)
+            addWall("${id}_frame", cx - hx, legTop, cz - hz, cx + hx, legTop + 0.09f, cz + hz, frameTex, blocksSight = false, rTint = 0.62f, gTint = 0.52f, bTint = 0.44f)
+            addWall("${id}_mattress", cx - hx + 0.05f, legTop + 0.09f, cz - hz + 0.05f, cx + hx - 0.05f, legTop + 0.28f, cz + hz - 0.05f, TextureId.FABRIC_BED, blocksSight = false, rTint = 0.92f, gTint = 0.90f, bTint = 0.85f)
+            // Blanket over lower half
+            if (alongX) {
+                addWall("${id}_blanket", cx - 0.1f, legTop + 0.28f, cz - hz + 0.04f, cx + hx - 0.04f, legTop + 0.34f, cz + hz - 0.04f, TextureId.FABRIC_BED, solid = false, blocksSight = false, rTint = blanketR, gTint = blanketG, bTint = blanketB)
+                // Headboard & pillow at -X side
+                addWall("${id}_head", cx - hx, legTop + 0.09f, cz - hz, cx - hx + 0.09f, legTop + 0.85f, cz + hz, frameTex, blocksSight = false, rTint = 0.52f, gTint = 0.42f, bTint = 0.36f)
+                addWall("${id}_pillow", cx - hx + 0.18f, legTop + 0.28f, cz - 0.38f, cx - hx + 0.64f, legTop + 0.41f, cz + 0.38f, TextureId.FABRIC_BED, solid = false, blocksSight = false, rTint = 0.95f, gTint = 0.94f, bTint = 0.90f)
+            } else {
+                addWall("${id}_blanket", cx - hx + 0.04f, legTop + 0.28f, cz - 0.1f, cx + hx - 0.04f, legTop + 0.34f, cz + hz - 0.04f, TextureId.FABRIC_BED, solid = false, blocksSight = false, rTint = blanketR, gTint = blanketG, bTint = blanketB)
+                // Headboard & pillow at -Z side
+                addWall("${id}_head", cx - hx, legTop + 0.09f, cz - hz, cx + hx, legTop + 0.85f, cz - hz + 0.09f, frameTex, blocksSight = false, rTint = 0.52f, gTint = 0.42f, bTint = 0.36f)
+                addWall("${id}_pillow", cx - 0.38f, legTop + 0.28f, cz - hz + 0.18f, cx + 0.38f, legTop + 0.41f, cz - hz + 0.64f, TextureId.FABRIC_BED, solid = false, blocksSight = false, rTint = 0.95f, gTint = 0.94f, bTint = 0.90f)
+            }
+        }
+
+        fun addGableRoof(
+            cx: Float,
+            baseY: Float,
+            cz: Float,
+            widthX: Float,
+            depthZ: Float,
+            ridgeHeight: Float,
+            alongZ: Boolean,
+            tex: TextureId = TextureId.WOOD_PLANK,
+            rTint: Float = 0.48f,
+            gTint: Float = 0.39f,
+            bTint: Float = 0.33f
+        ) {
+            if (alongZ) {
+                val halfSpan = widthX * 0.5f
+                val slopeLen = sqrt(halfSpan * halfSpan + ridgeHeight * ridgeHeight) + 0.55f
+                val angleDeg = kotlin.math.atan2(ridgeHeight, halfSpan) * 180f / kotlin.math.PI.toFloat()
+                rp.add(WorldRoofPanel(cx - halfSpan * 0.5f, baseY + ridgeHeight * 0.5f, cz, slopeLen, 0.24f, depthZ, 0f, 0f, angleDeg, tex, rTint, gTint, bTint))
+                rp.add(WorldRoofPanel(cx + halfSpan * 0.5f, baseY + ridgeHeight * 0.5f, cz, slopeLen, 0.24f, depthZ, 0f, 0f, -angleDeg, tex, rTint * 0.94f, gTint * 0.94f, bTint * 0.94f))
+                // Ridge cap beam
+                rp.add(WorldRoofPanel(cx, baseY + ridgeHeight + 0.12f, cz, 0.36f, 0.28f, depthZ + 0.2f, 0f, 0f, 0f, TextureId.TREE_BARK, rTint * 0.7f, gTint * 0.7f, bTint * 0.7f))
+            } else {
+                val halfSpan = depthZ * 0.5f
+                val slopeLen = sqrt(halfSpan * halfSpan + ridgeHeight * ridgeHeight) + 0.55f
+                val angleDeg = kotlin.math.atan2(ridgeHeight, halfSpan) * 180f / kotlin.math.PI.toFloat()
+                rp.add(WorldRoofPanel(cx, baseY + ridgeHeight * 0.5f, cz - halfSpan * 0.5f, widthX, 0.24f, slopeLen, 0f, -angleDeg, 0f, tex, rTint, gTint, bTint))
+                rp.add(WorldRoofPanel(cx, baseY + ridgeHeight * 0.5f, cz + halfSpan * 0.5f, widthX, 0.24f, slopeLen, 0f, angleDeg, 0f, tex, rTint * 0.94f, gTint * 0.94f, bTint * 0.94f))
+                rp.add(WorldRoofPanel(cx, baseY + ridgeHeight + 0.12f, cz, widthX + 0.2f, 0.28f, 0.36f, 0f, 0f, 0f, TextureId.TREE_BARK, rTint * 0.7f, gTint * 0.7f, bTint * 0.7f))
+            }
+        }
+
+        fun addFramedWindow(id: String, cx: Float, cy: Float, cz: Float, alongX: Boolean, width: Float = 1.6f, height: Float = 1.3f, warmGlow: Boolean = false) {
+            val glassR = if (warmGlow) 0.52f else 0.14f
+            val glassG = if (warmGlow) 0.38f else 0.18f
+            val glassB = if (warmGlow) 0.20f else 0.24f
+            val glassEmissive = if (warmGlow) 0.45f else 0.04f
+            if (alongX) {
+                addWall("${id}_glass", cx - width * 0.5f, cy - height * 0.5f, cz - 0.06f, cx + width * 0.5f, cy + height * 0.5f, cz + 0.06f, TextureId.OLD_PLASTER, solid = false, blocksSight = false, rTint = glassR, gTint = glassG, bTint = glassB, emissive = glassEmissive)
+                addWall("${id}_sill", cx - width * 0.56f, cy - height * 0.58f, cz - 0.14f, cx + width * 0.56f, cy - height * 0.46f, cz + 0.14f, TextureId.TREE_BARK, solid = false, blocksSight = false)
+                addWall("${id}_top", cx - width * 0.56f, cy + height * 0.46f, cz - 0.12f, cx + width * 0.56f, cy + height * 0.56f, cz + 0.12f, TextureId.TREE_BARK, solid = false, blocksSight = false)
+                addWall("${id}_bar_v", cx - 0.05f, cy - height * 0.5f, cz - 0.09f, cx + 0.05f, cy + height * 0.5f, cz + 0.09f, TextureId.TREE_BARK, solid = false, blocksSight = false)
+                addWall("${id}_bar_h", cx - width * 0.5f, cy - 0.05f, cz - 0.09f, cx + width * 0.5f, cy + 0.05f, cz + 0.09f, TextureId.TREE_BARK, solid = false, blocksSight = false)
+            } else {
+                addWall("${id}_glass", cx - 0.06f, cy - height * 0.5f, cz - width * 0.5f, cx + 0.06f, cy + height * 0.5f, cz + width * 0.5f, TextureId.OLD_PLASTER, solid = false, blocksSight = false, rTint = glassR, gTint = glassG, bTint = glassB, emissive = glassEmissive)
+                addWall("${id}_sill", cx - 0.14f, cy - height * 0.58f, cz - width * 0.56f, cx + 0.14f, cy - height * 0.46f, cz + width * 0.56f, TextureId.TREE_BARK, solid = false, blocksSight = false)
+                addWall("${id}_top", cx - 0.12f, cy + height * 0.46f, cz - width * 0.56f, cx + 0.12f, cy + height * 0.56f, cz + width * 0.56f, TextureId.TREE_BARK, solid = false, blocksSight = false)
+                addWall("${id}_bar_v", cx - 0.09f, cy - height * 0.5f, cz - 0.05f, cx + 0.09f, cy + height * 0.5f, cz + 0.05f, TextureId.TREE_BARK, solid = false, blocksSight = false)
+                addWall("${id}_bar_h", cx - 0.09f, cy - 0.05f, cz - width * 0.5f, cx + 0.09f, cy + 0.05f, cz + width * 0.5f, TextureId.TREE_BARK, solid = false, blocksSight = false)
+            }
+        }
+
         // --- ZONE 1: DESA TERBENGKALAI (center-south) ---
         // Village central well
         addWall("well_n", -1.6f, 0f, 26.4f, 1.6f, 1.25f, 27f, TextureId.COBBLESTONE)
         addWall("well_s", -1.6f, 0f, 29f, 1.6f, 1.25f, 29.6f, TextureId.COBBLESTONE)
         addWall("well_w", -1.6f, 0f, 27f, -1.0f, 1.25f, 29f, TextureId.COBBLESTONE)
         addWall("well_e", 1.0f, 0f, 27f, 1.6f, 1.25f, 29f, TextureId.COBBLESTONE)
-        // Small Abandoned Hut A (west of square)
-        addWall("hutA_w", -19f, 0f, 23f, -18.3f, 4.2f, 32f, TextureId.WOOD_PLANK)
-        addWall("hutA_n", -19f, 0f, 23f, -10.5f, 4.2f, 23.7f, TextureId.WOOD_PLANK)
-        addWall("hutA_s", -19f, 0f, 31.3f, -10.5f, 4.2f, 32f, TextureId.WOOD_PLANK)
-        addWall("hutA_e1", -11.2f, 0f, 23f, -10.5f, 4.2f, 26.4f, TextureId.WOOD_PLANK)
-        addWall("hutA_e2", -11.2f, 0f, 28.9f, -10.5f, 4.2f, 32f, TextureId.WOOD_PLANK)
-        addWall("hutA_roof", -19.6f, 4.2f, 22.4f, -9.9f, 4.9f, 32.6f, TextureId.WOOD_PLANK, rTint = 0.65f, gTint = 0.58f, bTint = 0.52f)
-        // Small Abandoned Hut B (south-east of square)
-        addWall("hutB_e", 17.3f, 0f, 34f, 18f, 4.0f, 43f, TextureId.OLD_PLASTER)
-        addWall("hutB_n", 10f, 0f, 34f, 18f, 4.0f, 34.7f, TextureId.OLD_PLASTER)
-        addWall("hutB_s", 10f, 0f, 42.3f, 18f, 4.0f, 43f, TextureId.OLD_PLASTER)
-        addWall("hutB_w1", 10f, 0f, 34f, 10.7f, 4.0f, 37.5f, TextureId.OLD_PLASTER)
-        addWall("hutB_w2", 10f, 0f, 40.0f, 10.7f, 4.0f, 43f, TextureId.OLD_PLASTER)
-        addWall("hutB_roof", 9.5f, 4.0f, 33.4f, 18.5f, 4.7f, 43.6f, TextureId.WOOD_PLANK, rTint = 0.6f, gTint = 0.52f, bTint = 0.48f)
+        addWall("well_p1", -1.5f, 1.25f, 26.5f, -1.3f, 3.0f, 26.7f, TextureId.WOOD_PLANK)
+        addWall("well_p2", 1.3f, 1.25f, 26.5f, 1.5f, 3.0f, 26.7f, TextureId.WOOD_PLANK)
+        addGableRoof(0f, 2.95f, 28.0f, 3.8f, 4.0f, 0.95f, alongZ = true, rTint = 0.50f, gTint = 0.42f, bTint = 0.35f)
+
+        // Small Abandoned Hut A (west of square) with wooden floor, door trim, windows, interior lamp, & sloped gable roof
+        addWall("hutA_floor", -18.5f, 0.02f, 23.5f, -10.8f, 0.08f, 31.5f, TextureId.WOOD_PLANK, solid = false, blocksSight = false, rTint = 0.85f, gTint = 0.78f, bTint = 0.72f)
+        addWall("hutA_step", -10.5f, 0.0f, 26.2f, -9.8f, 0.14f, 29.1f, TextureId.COBBLESTONE, solid = false, blocksSight = false)
+        addWall("hutA_w", -19f, 0f, 23f, -18.3f, 4.0f, 32f, TextureId.WOOD_PLANK)
+        addWall("hutA_n", -19f, 0f, 23f, -10.5f, 4.0f, 23.7f, TextureId.WOOD_PLANK)
+        addWall("hutA_s", -19f, 0f, 31.3f, -10.5f, 4.0f, 32f, TextureId.WOOD_PLANK)
+        addWall("hutA_e1", -11.2f, 0f, 23f, -10.5f, 4.0f, 26.3f, TextureId.WOOD_PLANK)
+        addWall("hutA_e2", -11.2f, 0f, 29.0f, -10.5f, 4.0f, 32f, TextureId.WOOD_PLANK)
+        addWall("hutA_lintel", -11.2f, 2.9f, 26.3f, -10.5f, 4.0f, 29.0f, TextureId.WOOD_PLANK)
+        // Corner timber beams & doorway frame
+        addWall("hutA_c1", -19.15f, 0f, 22.85f, -18.7f, 4.05f, 23.3f, TextureId.TREE_BARK, solid = false, blocksSight = false)
+        addWall("hutA_c2", -10.8f, 0f, 22.85f, -10.35f, 4.05f, 23.3f, TextureId.TREE_BARK, solid = false, blocksSight = false)
+        addWall("hutA_c3", -19.15f, 0f, 31.7f, -18.7f, 4.05f, 32.15f, TextureId.TREE_BARK, solid = false, blocksSight = false)
+        addWall("hutA_c4", -10.8f, 0f, 31.7f, -10.35f, 4.05f, 32.15f, TextureId.TREE_BARK, solid = false, blocksSight = false)
+        addWall("hutA_dpost1", -11.28f, 0f, 26.18f, -10.42f, 2.98f, 26.42f, TextureId.TREE_BARK, solid = false, blocksSight = false)
+        addWall("hutA_dpost2", -11.28f, 0f, 28.88f, -10.42f, 2.98f, 29.12f, TextureId.TREE_BARK, solid = false, blocksSight = false)
+        addWall("hutA_awning", -10.6f, 2.92f, 25.8f, -9.5f, 3.10f, 29.5f, TextureId.WOOD_PLANK, solid = false, blocksSight = false, rTint = 0.48f, gTint = 0.40f, bTint = 0.34f)
+        // Framed windows & sloped roof + interior lamp
+        addFramedWindow("hutA_win_e1", -10.46f, 1.95f, 24.9f, alongX = false, warmGlow = true)
+        addFramedWindow("hutA_win_e2", -10.46f, 1.95f, 30.4f, alongX = false)
+        addFramedWindow("hutA_win_s", -14.8f, 1.95f, 32.04f, alongX = true, warmGlow = true)
+        addWall("hutA_gable_f", -17.6f, 4.0f, 23.15f, -11.9f, 5.15f, 23.6f, TextureId.WOOD_PLANK, rTint = 0.72f, gTint = 0.64f, bTint = 0.56f)
+        addWall("hutA_gable_b", -17.6f, 4.0f, 31.4f, -11.9f, 5.15f, 31.85f, TextureId.WOOD_PLANK, rTint = 0.72f, gTint = 0.64f, bTint = 0.56f)
+        addGableRoof(-14.75f, 3.95f, 27.5f, 9.6f, 10.4f, 2.25f, alongZ = true, rTint = 0.50f, gTint = 0.38f, bTint = 0.30f)
+        addBed("bed_hutA", -16.6f, 0.08f, 25.2f, alongX = true, blanketR = 0.50f, blanketG = 0.30f, blanketB = 0.25f)
+        addWall("hutA_lamp", -14.7f, 2.8f, 27.3f, -14.4f, 3.15f, 27.6f, TextureId.OLD_PLASTER, solid = false, blocksSight = false, rTint = 1f, gTint = 0.80f, bTint = 0.42f, emissive = 1.6f)
+        l.add(PointLightDef("hutA_l1", -14.55f, 2.85f, 27.45f, 1.0f, 0.65f, 0.32f, 12f, 1.15f, flicker = true))
+
+        // Small Abandoned Hut B (south-east of square) with floor, door trim, windows, interior lamp, & sloped gable roof
+        addWall("hutB_floor", 10.3f, 0.02f, 34.4f, 17.6f, 0.08f, 42.6f, TextureId.WOOD_PLANK, solid = false, blocksSight = false, rTint = 0.82f, gTint = 0.75f, bTint = 0.68f)
+        addWall("hutB_step", 9.3f, 0.0f, 37.3f, 10.0f, 0.14f, 40.2f, TextureId.COBBLESTONE, solid = false, blocksSight = false)
+        addWall("hutB_e", 17.3f, 0f, 34f, 18f, 3.9f, 43f, TextureId.OLD_PLASTER)
+        addWall("hutB_n", 10f, 0f, 34f, 18f, 3.9f, 34.7f, TextureId.OLD_PLASTER)
+        addWall("hutB_s", 10f, 0f, 42.3f, 18f, 3.9f, 43f, TextureId.OLD_PLASTER)
+        addWall("hutB_w1", 10f, 0f, 34f, 10.7f, 3.9f, 37.4f, TextureId.OLD_PLASTER)
+        addWall("hutB_w2", 10f, 0f, 40.1f, 10.7f, 3.9f, 43f, TextureId.OLD_PLASTER)
+        addWall("hutB_lintel", 10f, 2.85f, 37.4f, 10.7f, 3.9f, 40.1f, TextureId.OLD_PLASTER)
+        addWall("hutB_c1", 9.85f, 0f, 33.85f, 10.3f, 3.95f, 34.3f, TextureId.TREE_BARK, solid = false, blocksSight = false)
+        addWall("hutB_c2", 17.7f, 0f, 33.85f, 18.15f, 3.95f, 34.3f, TextureId.TREE_BARK, solid = false, blocksSight = false)
+        addWall("hutB_c3", 9.85f, 0f, 42.7f, 10.3f, 3.95f, 43.15f, TextureId.TREE_BARK, solid = false, blocksSight = false)
+        addWall("hutB_c4", 17.7f, 0f, 42.7f, 18.15f, 3.95f, 43.15f, TextureId.TREE_BARK, solid = false, blocksSight = false)
+        addWall("hutB_dpost1", 9.92f, 0f, 37.28f, 10.78f, 2.94f, 37.52f, TextureId.TREE_BARK, solid = false, blocksSight = false)
+        addWall("hutB_dpost2", 9.92f, 0f, 39.98f, 10.78f, 2.94f, 40.22f, TextureId.TREE_BARK, solid = false, blocksSight = false)
+        addWall("hutB_awning", 9.0f, 2.86f, 36.9f, 10.1f, 3.04f, 40.6f, TextureId.WOOD_PLANK, solid = false, blocksSight = false, rTint = 0.46f, gTint = 0.39f, bTint = 0.32f)
+        addFramedWindow("hutB_win_w1", 9.96f, 1.95f, 36.0f, alongX = false, warmGlow = true)
+        addFramedWindow("hutB_win_n", 14.0f, 1.95f, 33.96f, alongX = true)
+        addWall("hutB_gable_n", 11.4f, 3.9f, 34.15f, 16.6f, 5.0f, 34.6f, TextureId.OLD_PLASTER, rTint = 0.85f, gTint = 0.82f, bTint = 0.78f)
+        addWall("hutB_gable_s", 11.4f, 3.9f, 42.4f, 16.6f, 5.0f, 42.85f, TextureId.OLD_PLASTER, rTint = 0.85f, gTint = 0.82f, bTint = 0.78f)
+        addGableRoof(14.0f, 3.85f, 38.5f, 9.2f, 10.4f, 2.15f, alongZ = true, rTint = 0.48f, gTint = 0.36f, bTint = 0.28f)
+        addBed("bed_hutB", 15.6f, 0.08f, 40.6f, alongX = true, blanketR = 0.34f, blanketG = 0.42f, blanketB = 0.48f)
+        addWall("hutB_lamp", 13.8f, 2.75f, 38.3f, 14.1f, 3.1f, 38.6f, TextureId.OLD_PLASTER, solid = false, blocksSight = false, rTint = 1f, gTint = 0.78f, bTint = 0.40f, emissive = 1.6f)
+        l.add(PointLightDef("hutB_l1", 13.95f, 2.8f, 38.45f, 1.0f, 0.62f, 0.30f, 12f, 1.1f, flicker = true))
+
         // Generator shed & machine
         addWall("gen_body", -7.8f, 0f, 16.5f, -5.6f, 1.55f, 18.1f, TextureId.RUSTED_IRON)
         addWall("gen_beacon", -7.0f, 1.6f, 17.0f, -6.4f, 2.0f, 17.6f, TextureId.OBSIDIAN_RUNE, solid = false, blocksSight = false, rTint = 1f, gTint = 0.5f, bTint = 0.2f, emissive = 1.2f)
@@ -254,23 +420,46 @@ object WorldMap {
         l.add(PointLightDef("gen_light", -6.7f, 3.2f, 17.3f, 0.9f, 0.95f, 0.75f, 26f, 1.8f, flicker = false, requiresGenerator = true))
 
         // --- ZONE 3: RUMAH TUA BERTINGKAT (East, x: 24..42, z: 14..32) ---
-        // Ground floor shell with front west doorway (z: 22..25.5)
+        // Ground floor wooden planking & stone entrance step
+        addWall("house_floor1", 24.4f, 0.02f, 14.4f, 41.6f, 0.08f, 31.6f, TextureId.WOOD_PLANK, solid = false, blocksSight = false, rTint = 0.82f, gTint = 0.74f, bTint = 0.66f)
+        addWall("house_step", 23.0f, 0.0f, 22.0f, 24.1f, 0.15f, 25.8f, TextureId.COBBLESTONE, solid = false, blocksSight = false)
+        // Second floor slab
         addWall("house_floor2", 24f, 3.3f, 14f, 42f, 3.7f, 32f, TextureId.WOOD_PLANK, solid = true, blocksSight = false)
-        // Cut a small visual parapet around stair opening? Keep ramp leading to z: 15..20 on east side x: 36..41
-        addWall("house_roof", 23.2f, 7.2f, 13.2f, 42.8f, 7.9f, 32.8f, TextureId.WOOD_PLANK, rTint = 0.55f, gTint = 0.48f, bTint = 0.42f)
-        // Exterior walls ground + 2nd floor
-        addWall("house_n", 24f, 0f, 14f, 42f, 7.2f, 14.7f, TextureId.WOOD_PLANK)
-        addWall("house_s", 24f, 0f, 31.3f, 42f, 7.2f, 32f, TextureId.WOOD_PLANK)
-        addWall("house_e", 41.3f, 0f, 14f, 42f, 7.2f, 32f, TextureId.WOOD_PLANK)
-        // West wall ground floor doorway gap
-        addWall("house_w1", 24f, 0f, 14f, 24.7f, 7.2f, 22f, TextureId.WOOD_PLANK)
-        addWall("house_w2", 24f, 0f, 25.5f, 24.7f, 7.2f, 32f, TextureId.WOOD_PLANK)
-        addWall("house_w_lintel", 24f, 3.0f, 22f, 24.7f, 7.2f, 25.5f, TextureId.WOOD_PLANK)
-        // Interior partition wall on ground floor creating spooky hall
-        addWall("house_div1", 31f, 0f, 14.7f, 31.6f, 3.3f, 24f, TextureId.OLD_PLASTER)
-        // Wooden balcony railing overlooking village on 2nd floor
-        addWall("house_rail", 24.7f, 3.7f, 22f, 25.0f, 4.9f, 25.5f, TextureId.WOOD_PLANK, rTint = 0.7f, gTint = 0.55f, bTint = 0.4f)
-        // Walkable exterior-to-2nd-floor timber staircase ramp on south-west porch so player can always ascend smoothly!
+        // Exterior walls (North, South, East)
+        addWall("house_n", 24f, 0f, 14f, 42f, 7.2f, 14.7f, TextureId.OLD_PLASTER, rTint = 0.86f, gTint = 0.80f, bTint = 0.72f)
+        addWall("house_s", 24f, 0f, 31.3f, 42f, 7.2f, 32f, TextureId.OLD_PLASTER, rTint = 0.86f, gTint = 0.80f, bTint = 0.72f)
+        addWall("house_e", 41.3f, 0f, 14f, 42f, 7.2f, 32f, TextureId.OLD_PLASTER, rTint = 0.86f, gTint = 0.80f, bTint = 0.72f)
+        // West wall split cleanly so BOTH 1F entrance AND 2F balcony doorway are completely open and walkable!
+        addWall("house_w1", 24f, 0f, 14f, 24.7f, 7.2f, 22.1f, TextureId.WOOD_PLANK)
+        addWall("house_w2", 24f, 0f, 25.7f, 24.7f, 7.2f, 32f, TextureId.WOOD_PLANK)
+        // Thin mid-floor lintel separating 1F door (y:0..3.1) and 2F balcony door (y:3.7..6.5)
+        addWall("house_w_lintel_1f", 24f, 3.1f, 22.1f, 24.7f, 3.7f, 25.7f, TextureId.WOOD_PLANK)
+        // Upper lintel above 2F doorway (leaving z:22.1..25.7, y:3.7..6.5 wide OPEN!)
+        addWall("house_w_lintel_2f", 24f, 6.5f, 22.1f, 24.7f, 7.2f, 25.7f, TextureId.WOOD_PLANK)
+        // Doorframe trims for both 1F and 2F entrances
+        addWall("house_d1_n", 23.92f, 0f, 21.98f, 24.78f, 3.18f, 22.24f, TextureId.TREE_BARK, solid = false, blocksSight = false)
+        addWall("house_d1_s", 23.92f, 0f, 25.56f, 24.78f, 3.18f, 25.82f, TextureId.TREE_BARK, solid = false, blocksSight = false)
+        addWall("house_d2_n", 23.92f, 3.7f, 21.98f, 24.78f, 6.58f, 22.24f, TextureId.TREE_BARK, solid = false, blocksSight = false)
+        addWall("house_d2_s", 23.92f, 3.7f, 25.56f, 24.78f, 6.58f, 25.82f, TextureId.TREE_BARK, solid = false, blocksSight = false)
+        // Exterior corner pillars & horizontal mid-floor trim band
+        addWall("house_trim_sw", 23.82f, 0f, 31.12f, 24.35f, 7.28f, 32.18f, TextureId.TREE_BARK, solid = false, blocksSight = false)
+        addWall("house_trim_nw", 23.82f, 0f, 13.82f, 24.35f, 7.28f, 14.88f, TextureId.TREE_BARK, solid = false, blocksSight = false)
+        addWall("house_trim_se", 41.65f, 0f, 31.12f, 42.18f, 7.28f, 32.18f, TextureId.TREE_BARK, solid = false, blocksSight = false)
+        addWall("house_trim_ne", 41.65f, 0f, 13.82f, 42.18f, 7.28f, 14.88f, TextureId.TREE_BARK, solid = false, blocksSight = false)
+        addWall("house_band_w", 23.85f, 3.28f, 13.85f, 24.12f, 3.76f, 32.15f, TextureId.TREE_BARK, solid = false, blocksSight = false)
+        addWall("house_band_s", 23.85f, 3.28f, 31.88f, 42.15f, 3.76f, 32.15f, TextureId.TREE_BARK, solid = false, blocksSight = false)
+        addWall("house_band_n", 23.85f, 3.28f, 13.85f, 42.15f, 3.76f, 14.12f, TextureId.TREE_BARK, solid = false, blocksSight = false)
+        // Framed windows on 1F & 2F (West front, South, North)
+        addFramedWindow("house_win_w1f_s", 23.96f, 1.9f, 28.6f, alongX = false, width = 2.0f, height = 1.4f, warmGlow = true)
+        addFramedWindow("house_win_w2f_n", 23.96f, 5.4f, 18.2f, alongX = false, width = 2.0f, height = 1.4f, warmGlow = true)
+        addFramedWindow("house_win_w2f_s", 23.96f, 5.4f, 28.6f, alongX = false, width = 2.0f, height = 1.4f)
+        addFramedWindow("house_win_s1", 30.0f, 1.9f, 32.04f, alongX = true, width = 2.2f, height = 1.4f)
+        addFramedWindow("house_win_s2", 36.5f, 5.4f, 32.04f, alongX = true, width = 2.2f, height = 1.4f, warmGlow = true)
+        addFramedWindow("house_win_n2", 33.0f, 5.4f, 13.96f, alongX = true, width = 2.2f, height = 1.4f)
+        // Interior partition wall on ground floor & 2F archway divider
+        addWall("house_div1", 31f, 0f, 14.7f, 31.6f, 3.3f, 23.4f, TextureId.OLD_PLASTER)
+        addWall("house_div2", 31f, 3.7f, 25.0f, 31.6f, 7.2f, 31.3f, TextureId.OLD_PLASTER)
+        // Walkable exterior-to-2nd-floor timber staircase ramp on north-west porch side
         r.add(
             WorldRamp(
                 minX = 20.6f, maxX = 23.9f,
@@ -280,13 +469,30 @@ object WorldMap {
                 texture = TextureId.WOOD_PLANK
             )
         )
-        // Add balcony deck connecting top of ramp to 2nd floor doorway gap (we keep a north porch opening via lower wall removal)
-        addWall("house_porch_top", 20.5f, 3.3f, 21.8f, 24.7f, 3.7f, 26f, TextureId.WOOD_PLANK, solid = true, blocksSight = false)
-        // Interior light inside Rumah Tua
-        l.add(PointLightDef("house_l1", 28f, 2.8f, 23f, 1.0f, 0.55f, 0.25f, 14f, 1.15f, flicker = true))
-        l.add(PointLightDef("house_l2", 34f, 6.2f, 23f, 1.0f, 0.48f, 0.22f, 16f, 1.1f, flicker = true))
+        // Balcony landing deck connecting top of ramp directly into 2nd-floor doorway
+        addWall("house_porch_top", 20.5f, 3.3f, 21.8f, 24.7f, 3.7f, 26.2f, TextureId.WOOD_PLANK, solid = true, blocksSight = false)
+        // Balcony support pillars grounded at y = 0 (leaving front entrance completely wide open!)
+        addWall("house_porch_p1", 20.55f, 0f, 21.8f, 20.95f, 3.3f, 22.2f, TextureId.TREE_BARK)
+        addWall("house_porch_p2", 20.55f, 0f, 25.75f, 20.95f, 3.3f, 26.15f, TextureId.TREE_BARK)
+        // Upper porch canopy posts + roof + safety railings on OUTER edges only (never blocking doorway!)
+        addWall("house_porch_up1", 20.55f, 3.7f, 25.75f, 20.90f, 6.8f, 26.10f, TextureId.TREE_BARK)
+        addWall("house_porch_rail_w", 20.52f, 3.7f, 21.9f, 20.76f, 4.75f, 26.15f, TextureId.WOOD_PLANK, rTint = 0.65f, gTint = 0.50f, bTint = 0.36f)
+        addWall("house_porch_rail_s", 20.52f, 3.7f, 25.92f, 24.0f, 4.75f, 26.18f, TextureId.WOOD_PLANK, rTint = 0.65f, gTint = 0.50f, bTint = 0.36f)
+        rp.add(WorldRoofPanel(22.4f, 7.0f, 24.0f, 4.5f, 0.2f, 5.2f, 0f, 0f, 12f, TextureId.WOOD_PLANK, 0.48f, 0.38f, 0.31f))
+        // Sloped gable roof & end gable walls for Rumah Tua
+        addWall("house_gable_n", 26.8f, 7.2f, 14.1f, 39.2f, 8.9f, 14.65f, TextureId.WOOD_PLANK, rTint = 0.72f, gTint = 0.62f, bTint = 0.54f)
+        addWall("house_gable_s", 26.8f, 7.2f, 31.35f, 39.2f, 8.9f, 31.9f, TextureId.WOOD_PLANK, rTint = 0.72f, gTint = 0.62f, bTint = 0.54f)
+        addGableRoof(33.0f, 7.15f, 23.0f, 19.6f, 19.6f, 3.2f, alongZ = true, rTint = 0.46f, gTint = 0.35f, bTint = 0.28f)
+        // Warm porch beacon lantern & interior ceiling lamps so entrance & staircase are unmistakable
+        addWall("house_porch_lamp", 20.6f, 2.55f, 25.65f, 20.92f, 2.9f, 25.97f, TextureId.OLD_PLASTER, solid = false, blocksSight = false, rTint = 1f, gTint = 0.84f, bTint = 0.44f, emissive = 1.9f)
+        l.add(PointLightDef("house_porch_l", 20.7f, 2.7f, 25.5f, 1.0f, 0.74f, 0.36f, 16f, 1.45f, flicker = true))
+        l.add(PointLightDef("house_l1", 28f, 2.8f, 23f, 1.0f, 0.60f, 0.30f, 15f, 1.25f, flicker = true))
+        l.add(PointLightDef("house_l2", 34f, 6.2f, 23f, 1.0f, 0.54f, 0.26f, 17f, 1.25f, flicker = true))
+        // Beds with open hiding space underneath in Rumah Tua ground floor & 2nd floor
+        addBed("bed_house_1f", 34.0f, 0.08f, 29.3f, alongX = true, blanketR = 0.58f, blanketG = 0.26f, blanketB = 0.22f)
+        addBed("bed_house_2f", 38.2f, 3.7f, 18.0f, alongX = false, blanketR = 0.42f, blanketG = 0.24f, blanketB = 0.34f)
         // Wardrobe hiding cabinet inside Rumah Tua ground floor
-        addWall("wardrobe_house", 38.5f, 0f, 28.2f, 40.8f, 2.5f, 29.8f, TextureId.WOOD_PLANK, rTint = 0.55f, gTint = 0.38f, bTint = 0.25f)
+        addWall("wardrobe_house", 38.5f, 0.08f, 28.2f, 40.8f, 2.58f, 29.8f, TextureId.WOOD_PLANK, rTint = 0.55f, gTint = 0.38f, bTint = 0.25f)
 
         // --- ZONE 4: RUMAH SAKIT TERBENGKALAI (North-East, x: 24..54, z: -30..-2) ---
         addWall("hosp_floor", 24f, 0.02f, -30f, 54f, 0.08f, -2f, TextureId.HOSPITAL_TILE, 0.4f, 0.4f, solid = false, blocksSight = false)
@@ -301,10 +507,10 @@ object WorldMap {
         addWall("hosp_cor1", 34f, 0f, -29.2f, 34.6f, 4.8f, -16f, TextureId.HOSPITAL_TILE)
         addWall("hosp_cor2", 34f, 0f, -11f, 34.6f, 4.8f, -2.8f, TextureId.HOSPITAL_TILE)
         addWall("hosp_cor3", 44f, 0f, -24f, 44.6f, 4.8f, -12f, TextureId.HOSPITAL_TILE)
-        // Broken hospital beds
-        addWall("bed_1", 29f, 0f, -25f, 31.4f, 0.9f, -23.8f, TextureId.RUSTED_IRON)
-        addWall("bed_2", 38f, 0f, -25f, 40.4f, 0.9f, -23.8f, TextureId.RUSTED_IRON)
-        addWall("bed_3", 47f, 0f, -9f, 49.4f, 0.9f, -7.8f, TextureId.RUSTED_IRON)
+        // Hospital beds with hollow hiding space underneath
+        addBed("bed_hosp1", 30.2f, 0f, -24.4f, alongX = true, frameTex = TextureId.RUSTED_IRON, blanketR = 0.44f, blanketG = 0.62f, blanketB = 0.64f)
+        addBed("bed_hosp2", 39.2f, 0f, -24.4f, alongX = true, frameTex = TextureId.RUSTED_IRON, blanketR = 0.44f, blanketG = 0.62f, blanketB = 0.64f)
+        addBed("bed_hosp3", 48.2f, 0f, -8.4f, alongX = true, frameTex = TextureId.RUSTED_IRON, blanketR = 0.48f, blanketG = 0.58f, blanketB = 0.58f)
         // Flickering cold fluorescent hospital lights
         l.add(PointLightDef("hosp_l1", 29f, 4.2f, -10f, 0.55f, 0.92f, 0.88f, 18f, 1.35f, flicker = true))
         l.add(PointLightDef("hosp_l2", 42f, 4.2f, -14f, 0.52f, 0.85f, 0.82f, 18f, 1.25f, flicker = true))
@@ -390,6 +596,7 @@ object WorldMap {
 
         boxes = b
         ramps = r
+        roofPanels = rp
         lights = l
         treeTrunks = t
 
@@ -410,13 +617,25 @@ object WorldMap {
             WorldItem("med_ritual", ItemType.MEDKIT, 9.5f, 0.85f, -46f, MapZone.AREA_RITUAL),
             // Side quest items
             WorldItem("lore_doctor", ItemType.LORE_DOCTOR, 48.2f, 1.15f, -8.4f, MapZone.RUMAH_SAKIT),
-            WorldItem("lore_village", ItemType.LORE_VILLAGE, -45.0f, 0.85f, 9.0f, MapZone.HUTAN_GELAP)
+            WorldItem("lore_village", ItemType.LORE_VILLAGE, -45.0f, 0.85f, 9.0f, MapZone.HUTAN_GELAP),
+            // Weapons to fight back against monsters
+            WorldItem("weapon_spear", ItemType.WEAPON_SPEAR, 29.0f, 4.45f, 22.0f, MapZone.RUMAH_TUA),
+            WorldItem("weapon_salt_lantern", ItemType.WEAPON_SALT_LANTERN, 38.2f, 1.25f, -10.5f, MapZone.RUMAH_SAKIT)
         )
 
         hidingSpots = listOf(
-            HidingSpot("hide_house", 39.6f, 0f, 29.0f, 37.2f, 28.0f, "Lemari Rumah Tua"),
-            HidingSpot("hide_hosp", 50.7f, 0f, -27.9f, 48.0f, -26.2f, "Loker Rumah Sakit"),
-            HidingSpot("hide_forest", -47.3f, 0f, 12.2f, -45.0f, 10.6f, "Peti Hutan Gelap")
+            // Wardrobe & locker hiding spots
+            HidingSpot("hide_house", 39.6f, 0f, 29.0f, 37.2f, 28.0f, "Lemari Rumah Tua", HidingSpotType.WARDROBE, 220f),
+            HidingSpot("hide_hosp", 50.7f, 0f, -27.9f, 48.0f, -26.2f, "Loker Rumah Sakit", HidingSpotType.WARDROBE, 180f),
+            HidingSpot("hide_forest", -47.3f, 0f, 12.2f, -45.0f, 10.6f, "Peti Hutan Gelap", HidingSpotType.WARDROBE, 90f),
+            // Open-underneath beds (kolong tempat tidur)
+            HidingSpot("hide_bed_hutA", -16.6f, 0f, 25.2f, -16.6f, 27.1f, "Kolong Kasur Gubuk A", HidingSpotType.UNDER_BED, 0f),
+            HidingSpot("hide_bed_hutB", 15.6f, 0f, 40.6f, 15.6f, 38.8f, "Kolong Kasur Gubuk B", HidingSpotType.UNDER_BED, 180f),
+            HidingSpot("hide_bed_house1", 34.0f, 0f, 29.3f, 34.0f, 27.4f, "Kolong Kasur Rumah Tua", HidingSpotType.UNDER_BED, 180f),
+            HidingSpot("hide_bed_house2", 38.2f, 3.7f, 18.0f, 36.2f, 18.0f, "Kolong Kasur Lt.2", HidingSpotType.UNDER_BED, 270f),
+            HidingSpot("hide_bed_hosp1", 30.2f, 0f, -24.4f, 30.2f, -22.5f, "Kolong Ranjang RS 1", HidingSpotType.UNDER_BED, 0f),
+            HidingSpot("hide_bed_hosp2", 39.2f, 0f, -24.4f, 39.2f, -22.5f, "Kolong Ranjang RS 2", HidingSpotType.UNDER_BED, 0f),
+            HidingSpot("hide_bed_hosp3", 48.2f, 0f, -8.4f, 48.2f, -10.3f, "Kolong Ranjang RS 3", HidingSpotType.UNDER_BED, 180f)
         )
 
         stations = listOf(

@@ -26,6 +26,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.GameSettings
 import com.example.data.MultiplayerRepository
 import com.example.data.QuickChatType
+import com.example.data.RoomCleanupService
 import com.example.data.RoomStatus
 import com.example.data.SettingsRepository
 import com.example.data.attemptAutoSignIn
@@ -164,6 +165,7 @@ private fun DesaKelamApp() {
                 },
                 onSignInGoogle = { startInteractiveSignIn(false) },
                 onSignOut = {
+                    RoomCleanupService.clear(context)
                     signOutUser(credentialManager, scope) {
                         if (screen == AppScreen.MULTI_LOBBY || screen == AppScreen.MULTI_WAITING || screen == AppScreen.MULTI_GAME) {
                             screen = AppScreen.TITLE
@@ -248,13 +250,29 @@ private fun DesaKelamApp() {
                                     mpVm.selectRoom(roomId)
                                     screen = AppScreen.MULTI_WAITING
                                 },
+                                onDeleteRoom = { room ->
+                                    mpVm.deleteRoom(room)
+                                },
                                 onClearError = { mpVm.clearError() },
-                                onBack = { screen = AppScreen.TITLE }
+                                onBack = {
+                                    RoomCleanupService.clear(context)
+                                    screen = AppScreen.TITLE
+                                }
                             )
                         }
 
                         AppScreen.MULTI_WAITING -> {
                             val room = activeRoom
+                            LaunchedEffect(room?.id, room?.hostId) {
+                                if (room != null) {
+                                    val isHost = room.hostId == user.uid
+                                    RoomCleanupService.track(context, room.id, isHost)
+                                    while (isHost && room.status == RoomStatus.WAITING.name) {
+                                        delay(45_000L)
+                                        mpVm.pingHeartbeat()
+                                    }
+                                }
+                            }
                             LaunchedEffect(room?.status) {
                                 if (room != null && room.status == RoomStatus.PLAYING.name) {
                                     val isHost = room.hostId == user.uid
@@ -294,9 +312,13 @@ private fun DesaKelamApp() {
                                     onChangeDifficulty = { mpVm.changeDifficulty(it) },
                                     onStartMatch = { mpVm.startMatch() },
                                     onSendQuickChat = { qt, txt -> mpVm.sendQuickMessage(effectiveName, txt, qt) },
-                                    onLeave = { mpVm.leaveActiveRoom { screen = AppScreen.MULTI_LOBBY } }
+                                    onLeave = {
+                                        RoomCleanupService.clear(context)
+                                        mpVm.leaveActiveRoom { screen = AppScreen.MULTI_LOBBY }
+                                    }
                                 )
                             } else {
+                                RoomCleanupService.clear(context)
                                 screen = AppScreen.MULTI_LOBBY
                             }
                         }
@@ -389,6 +411,7 @@ private fun DesaKelamApp() {
                                     onSendQuickChat = { qt, txt -> mpVm.sendQuickMessage(effectiveName, txt, qt) },
                                     onOpenSettings = { showSettings = true },
                                     onMatchFinished = { snap ->
+                                        RoomCleanupService.clear(context)
                                         mpVm.finishMatch(
                                             victory = snap.phase == com.example.engine.MatchPhase.VICTORY,
                                             displayName = effectiveName,
@@ -400,6 +423,7 @@ private fun DesaKelamApp() {
                                         screen = AppScreen.END
                                     },
                                     onExitToMenu = {
+                                        RoomCleanupService.clear(context)
                                         mpVm.leaveActiveRoom {
                                             activeSim = null
                                             screen = AppScreen.TITLE
@@ -407,6 +431,7 @@ private fun DesaKelamApp() {
                                     }
                                 )
                             } else {
+                                RoomCleanupService.clear(context)
                                 screen = AppScreen.MULTI_LOBBY
                             }
                         }

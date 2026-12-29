@@ -53,7 +53,14 @@ class MultiplayerRepository(private val db: FirebaseFirestore) {
                 .whereEqualTo("status", RoomStatus.WAITING.name)
                 .limit(25)
                 .snapshots()
-                .map { snap -> snap.toObjects(GameRoom::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .map { snap ->
+                    val cutoffSec = (System.currentTimeMillis() / 1000L) - STALE_ROOM_SECONDS
+                    snap.toObjects(GameRoom::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .filter { room ->
+                            val ts = room.updatedAt?.seconds ?: room.createdAt?.seconds ?: Long.MAX_VALUE
+                            ts >= cutoffSec
+                        }
+                }
                 .catch { error ->
                     logStreamErrorIfActive(uid, error, OperationType.LIST, "rooms")
                     throw error
@@ -68,7 +75,15 @@ class MultiplayerRepository(private val db: FirebaseFirestore) {
                 .whereArrayContains("memberUids", uid)
                 .limit(10)
                 .snapshots()
-                .map { snap -> snap.toObjects(GameRoom::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .map { snap ->
+                    val cutoffSec = (System.currentTimeMillis() / 1000L) - STALE_ROOM_SECONDS
+                    snap.toObjects(GameRoom::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .filter { room ->
+                            val isAliveStatus = room.status == RoomStatus.WAITING.name || room.status == RoomStatus.PLAYING.name
+                            val ts = room.updatedAt?.seconds ?: room.createdAt?.seconds ?: Long.MAX_VALUE
+                            isAliveStatus && ts >= cutoffSec
+                        }
+                }
                 .catch { error ->
                     logStreamErrorIfActive(uid, error, OperationType.LIST, "rooms")
                     throw error
@@ -138,6 +153,29 @@ class MultiplayerRepository(private val db: FirebaseFirestore) {
         var path = "rooms"
         return try {
             val uid = requireUserId()
+            // Enforce max 1 active room per user; auto-delete stale rooms left behind
+            val existingSnap = db.collection("rooms")
+                .whereArrayContains("memberUids", uid)
+                .limit(10)
+                .get()
+                .await()
+            val cutoffSec = (System.currentTimeMillis() / 1000L) - STALE_ROOM_SECONDS
+            val existingRooms = existingSnap.toObjects(GameRoom::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            for (r in existingRooms) {
+                val ts = r.updatedAt?.seconds ?: r.createdAt?.seconds ?: 0L
+                val isFinished = r.status == RoomStatus.VICTORY.name || r.status == RoomStatus.DEFEAT.name
+                if (isFinished || ts < cutoffSec) {
+                    if (r.hostId == uid) {
+                        runCatching { db.collection("rooms").document(r.id).collection("players").document(uid).delete().await() }
+                        runCatching { db.collection("rooms").document(r.id).delete().await() }
+                    }
+                } else {
+                    return Result.failure(
+                        IllegalStateException("Kamu sudah memiliki room aktif (${r.code}). Lanjutkan atau hapus room lama terlebih dahulu.")
+                    )
+                }
+            }
+
             val cleanName = name.trim().take(32).ifBlank { "Malam Desa Kelam" }.let {
                 if (it.length < 3) "Desa $it" else it
             }
@@ -177,6 +215,54 @@ class MultiplayerRepository(private val db: FirebaseFirestore) {
             handleFirestoreError(e, OperationType.CREATE, path)
             Result.failure(e)
         }
+    }
+
+    suspend fun pingRoomHeartbeat(roomId: String): Result<Unit> {
+        return try {
+            requireUserId()
+            db.collection("rooms").document(roomId)
+                .update(mapOf("updatedAt" to FieldValue.serverTimestamp()))
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteRoomCompletely(room: GameRoom): Result<Unit> {
+        val path = "rooms/${room.id}"
+        return try {
+            val uid = requireUserId()
+            val docRef = db.collection("rooms").document(room.id)
+            if (room.hostId == uid) {
+                runCatching { docRef.collection("players").document(uid).delete().await() }
+                docRef.delete().await()
+            } else {
+                val remaining = room.memberUids.filter { it != uid }
+                runCatching { docRef.collection("players").document(uid).delete().await() }
+                if (remaining.isNotEmpty()) {
+                    docRef.update(
+                        mapOf(
+                            "memberUids" to remaining,
+                            "playerCount" to remaining.size.toLong(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    companion object {
+        private const val STALE_ROOM_SECONDS = 600L // 10 minutes without host heartbeat
     }
 
     suspend fun joinRoomByCode(rawCode: String, displayName: String): Result<String> {
@@ -232,12 +318,12 @@ class MultiplayerRepository(private val db: FirebaseFirestore) {
         return try {
             val uid = requireUserId()
             val docRef = db.collection("rooms").document(roomId)
-            if (room.hostId == uid && room.memberUids.size <= 1) {
-                docRef.collection("players").document(uid).delete().await()
+            if (room.hostId == uid) {
+                runCatching { docRef.collection("players").document(uid).delete().await() }
                 docRef.delete().await()
             } else {
                 val remaining = room.memberUids.filter { it != uid }
-                docRef.collection("players").document(uid).delete().await()
+                runCatching { docRef.collection("players").document(uid).delete().await() }
                 if (remaining.isNotEmpty()) {
                     docRef.update(
                         mapOf(

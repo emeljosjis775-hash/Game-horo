@@ -47,7 +47,12 @@ data class MonsterState(
     var searchTimer: Float = 0f,
     var attackCooldown: Float = 0f,
     var stunTimer: Float = 0f,
-    var animTime: Float = 0f
+    var animTime: Float = 0f,
+    var hp: Int = 120,
+    var maxHp: Int = 120,
+    var banishTimer: Float = 0f,
+    var hitFlash: Float = 0f,
+    var stuckTimer: Float = 0f
 )
 
 data class RemotePlayerRender(
@@ -114,7 +119,17 @@ data class GameHudSnapshot(
     val playerX: Float = 0f,
     val playerY: Float = 0f,
     val playerZ: Float = 44f,
-    val playerYaw: Float = 0f
+    val playerYaw: Float = 0f,
+    val hidingType: HidingSpotType = HidingSpotType.WARDROBE,
+    val equippedWeapon: WeaponType = WeaponType.MACHETE,
+    val unlockedWeapons: List<WeaponType> = listOf(WeaponType.MACHETE),
+    val weaponSwingProgress: Float = 0f,
+    val weaponBlastFlash: Float = 0f,
+    val hitConfirmFlash: Float = 0f,
+    val nearestMonsterHp: Int = 0,
+    val nearestMonsterMaxHp: Int = 0,
+    val nearestMonsterName: String = "",
+    val monstersDefeated: Int = 0
 )
 
 data class WorldSyncDelta(
@@ -161,9 +176,21 @@ class GameSimulation(
     var sprinting = false
     var hidden = false
     var currentHidingSpotId: String? = null
+    var currentHidingType: HidingSpotType = HidingSpotType.WARDROBE
     var downed = false
     var bleedOutTimer = 60f
     var phase = MatchPhase.PLAYING
+
+    // Weapons & Combat
+    val unlockedWeapons = mutableSetOf(WeaponType.MACHETE)
+    var equippedWeapon: WeaponType = WeaponType.MACHETE
+    var weaponSwingTimer: Float = 0f
+    var weaponCooldown: Float = 0f
+    var weaponBlastFlash: Float = 0f
+    var hitConfirmFlash: Float = 0f
+    var monstersDefeated: Int = 0
+    private var combatHudTimer: Float = 0f
+    private var lastHitMonsterId: String? = null
 
     // Controls input (set from UI thread)
     @Volatile var moveInputX = 0f
@@ -195,9 +222,9 @@ class GameSimulation(
 
     // Monsters (3 distinct archetypes roaming interconnected map zones)
     val monsters = mutableListOf(
-        MonsterState("m_stalker", MonsterType.STALKER, -8f, 0f, -12f, waypointIndex = 4),
-        MonsterState("m_brute", MonsterType.BRUTE, 36f, 0f, -16f, waypointIndex = 6),
-        MonsterState("m_wraith", MonsterType.WRAITH, 0f, 0f, -44f, waypointIndex = 9)
+        MonsterState("m_stalker", MonsterType.STALKER, -8f, 0f, -12f, waypointIndex = 4, hp = 110, maxHp = 110),
+        MonsterState("m_brute", MonsterType.BRUTE, 36f, 0f, -16f, waypointIndex = 6, hp = 180, maxHp = 180),
+        MonsterState("m_wraith", MonsterType.WRAITH, 0f, 0f, -44f, waypointIndex = 9, hp = 95, maxHp = 95)
     )
 
     // Remote teammates snapshot provided by MultiplayerViewModel
@@ -239,6 +266,91 @@ class GameSimulation(
         jumpRequested = true
     }
 
+    fun cycleWeapon() {
+        if (phase != MatchPhase.PLAYING || downed || unlockedWeapons.size <= 1) return
+        val list = WeaponType.entries.filter { it in unlockedWeapons }
+        val nextIdx = (list.indexOf(equippedWeapon) + 1) % list.size
+        equippedWeapon = list[nextIdx]
+        audio?.triggerFlashlightClick()
+        showToast("Senjata: ${equippedWeapon.displayName}")
+    }
+
+    fun attackWithWeapon(): Boolean {
+        if (phase != MatchPhase.PLAYING || downed || hidden) return false
+        if (weaponCooldown > 0f) return false
+        val w = equippedWeapon
+        if (stamina < w.staminaCost * 0.6f) {
+            showToast("Stamina habis untuk menyerang!")
+            return false
+        }
+        stamina = (stamina - w.staminaCost).coerceAtLeast(0f)
+        weaponCooldown = w.cooldownSec
+        weaponSwingTimer = 0.36f
+        if (w == WeaponType.SALT_LANTERN) {
+            weaponBlastFlash = 1.0f
+            audio?.triggerRitualGong()
+        } else {
+            audio?.triggerWeaponSwing()
+        }
+        notifyNoise(playerX, playerZ, if (w == WeaponType.SALT_LANTERN) 22f else 15f)
+
+        val rad = playerYaw * PI.toFloat() / 180f
+        val fwdX = sin(rad)
+        val fwdZ = cos(rad)
+        val minDot = if (w == WeaponType.SALT_LANTERN) 0.25f else 0.45f
+
+        val target = monsters
+            .filter { it.banishTimer <= 0f && abs(it.y - playerY) < 2.6f }
+            .mapNotNull { m ->
+                val dx = m.x - playerX
+                val dz = m.z - playerZ
+                val d = sqrt(dx * dx + dz * dz)
+                if (d > w.range) return@mapNotNull null
+                val dot = if (d > 0.01f) (dx * fwdX + dz * fwdZ) / d else 1f
+                if (dot < minDot) return@mapNotNull null
+                if (!WorldMap.hasLineOfSight(playerX, playerZ, m.x, m.z, tunnelGateUnlocked)) return@mapNotNull null
+                m to d
+            }
+            .minByOrNull { it.second }
+            ?.first ?: return false
+
+        target.hp = (target.hp - w.damage).coerceAtLeast(0)
+        target.hitFlash = 1.0f
+        target.stunTimer = w.stunSec
+        target.aiState = MonsterAIState.STUNNED
+        hitConfirmFlash = 1.0f
+        screenShake = (screenShake + 0.42f).coerceAtMost(1.0f)
+        lastHitMonsterId = target.id
+        combatHudTimer = 4.5f
+
+        // Knock monster backward cleanly using swept collision
+        val kx = target.x - playerX
+        val kz = target.z - playerZ
+        val kd = sqrt(kx * kx + kz * kz).coerceAtLeast(0.1f)
+        val pushDist = if (w == WeaponType.SALT_LANTERN) 3.4f else 2.2f
+        val (nx, nz) = WorldMap.resolveCollision(
+            target.x, target.y, target.z,
+            target.x + (kx / kd) * pushDist,
+            target.z + (kz / kd) * pushDist,
+            0.55f,
+            tunnelGateUnlocked
+        )
+        target.x = nx
+        target.z = nz
+
+        if (target.hp <= 0) {
+            target.banishTimer = 18.0f
+            target.aiState = MonsterAIState.PATROL
+            monstersDefeated++
+            audio?.triggerMonsterBanish()
+            showToast("${target.type.displayName} diusir! (18 dtk)")
+        } else {
+            audio?.triggerMonsterHit()
+            showToast("Kena ${target.type.displayName}! (${target.hp}/${target.maxHp} HP)")
+        }
+        return true
+    }
+
     fun useInventoryItem(type: ItemType): Boolean {
         if (phase != MatchPhase.PLAYING || downed) return false
         val idx = inventory.indexOf(type)
@@ -276,10 +388,12 @@ class GameSimulation(
             val spot = WorldMap.hidingSpots.firstOrNull { it.id == currentHidingSpotId }
             if (spot != null) {
                 playerX = spot.exitX
+                playerY = spot.y
                 playerZ = spot.exitZ
             }
             hidden = false
             currentHidingSpotId = null
+            currentHidingType = HidingSpotType.WARDROBE
             audio?.triggerFlashlightClick()
             showToast("Keluar dari persembunyian")
             return true
@@ -314,10 +428,22 @@ class GameSimulation(
                 if (item.id in collectedIds) return false
                 collectedIds.add(item.id)
                 inventory.add(item.type)
+                when (item.type) {
+                    ItemType.WEAPON_SPEAR -> {
+                        unlockedWeapons.add(WeaponType.SPEAR)
+                        equippedWeapon = WeaponType.SPEAR
+                        showToast("Senjata baru: Tombak Besi! (Siap dipakai)")
+                    }
+                    ItemType.WEAPON_SALT_LANTERN -> {
+                        unlockedWeapons.add(WeaponType.SALT_LANTERN)
+                        equippedWeapon = WeaponType.SALT_LANTERN
+                        showToast("Senjata baru: Lentera Suci! (Cahaya pembakar)")
+                    }
+                    else -> showToast("Didapat: ${item.type.displayName}")
+                }
                 audio?.triggerPickup()
                 // Noise slightly alerts very nearby monsters
                 notifyNoise(item.x, item.z, 13f)
-                showToast("Didapat: ${item.type.displayName}")
                 onWorldSyncDelta?.invoke(WorldSyncDelta(collectedItemId = item.id))
                 true
             }
@@ -327,8 +453,12 @@ class GameSimulation(
                 crouching = true
                 sprintHeld = false
                 currentHidingSpotId = spot.id
+                currentHidingType = spot.spotType
                 playerX = spot.x
+                playerY = spot.y
                 playerZ = spot.z
+                playerYaw = spot.lookYaw
+                playerPitch = if (spot.spotType == HidingSpotType.UNDER_BED) 2f else 0f
                 audio?.triggerFlashlightClick()
                 showToast("Bersembunyi di ${spot.label}")
                 true
@@ -442,6 +572,11 @@ class GameSimulation(
         jumpScareFlash = (jumpScareFlash - dt * 1.45f).coerceAtLeast(0f)
         damageFlash = (damageFlash - dt * 1.8f).coerceAtLeast(0f)
         screenShake = (screenShake - dt * 3.2f).coerceAtLeast(0f)
+        weaponCooldown = (weaponCooldown - dt).coerceAtLeast(0f)
+        weaponSwingTimer = (weaponSwingTimer - dt).coerceAtLeast(0f)
+        weaponBlastFlash = (weaponBlastFlash - dt * 3.5f).coerceAtLeast(0f)
+        hitConfirmFlash = (hitConfirmFlash - dt * 3.2f).coerceAtLeast(0f)
+        if (combatHudTimer > 0f) combatHudTimer = (combatHudTimer - dt).coerceAtLeast(0f)
 
         updateWeather(dt)
 
@@ -647,9 +782,9 @@ class GameSimulation(
             return
         }
 
-        // Priority 4: Hiding spot
+        // Priority 4: Hiding spot (check Y level too so 2nd-floor bed works!)
         val nearHide = WorldMap.hidingSpots.firstOrNull {
-            pPos.distXZ(Vec3(it.x, it.y, it.z)) < 2.9f
+            abs(it.y - playerY) < 2.1f && pPos.distXZ(Vec3(it.x, it.y, it.z)) < 2.9f
         }
         if (nearHide != null) {
             currentPrompt = InteractionPrompt("Sembunyi: ${nearHide.label}", "HIDE", nearHide.id)
@@ -662,7 +797,7 @@ class GameSimulation(
     private fun notifyNoise(nx: Float, nz: Float, radius: Float) {
         if (isMultiplayer && !isHost) return
         for (m in monsters) {
-            if (m.aiState == MonsterAIState.CHASE || m.aiState == MonsterAIState.STUNNED) continue
+            if (m.banishTimer > 0f || m.aiState == MonsterAIState.CHASE || m.aiState == MonsterAIState.STUNNED) continue
             val d = sqrt((m.x - nx) * (m.x - nx) + (m.z - nz) * (m.z - nz))
             val effectiveHear = (radius + m.type.hearingRange) * 0.55f
             if (d <= effectiveHear) {
@@ -678,10 +813,31 @@ class GameSimulation(
         // Tension rises: each ritual relic found makes monsters 6% faster
         val rage = 1f + countRelics() * 0.06f
         for (m in monsters) {
+            m.hitFlash = (m.hitFlash - dt * 3.6f).coerceAtLeast(0f)
+            if (m.banishTimer > 0f) {
+                m.banishTimer -= dt
+                if (m.banishTimer <= 0f) {
+                    // Respawn at a distant waypoint with full HP
+                    val wp = WorldMap.patrolWaypoints
+                        .sortedByDescending { (it.x - playerX) * (it.x - playerX) + (it.z - playerZ) * (it.z - playerZ) }
+                        .take(4)
+                        .random(rnd)
+                    m.x = wp.x
+                    m.y = wp.y
+                    m.z = wp.z
+                    m.hp = m.maxHp
+                    m.aiState = MonsterAIState.PATROL
+                    m.stuckTimer = 0f
+                }
+                continue
+            }
             m.attackCooldown = (m.attackCooldown - dt).coerceAtLeast(0f)
             if (m.stunTimer > 0f) {
                 m.stunTimer -= dt
                 m.aiState = MonsterAIState.STUNNED
+                if (m.stunTimer <= 0f) {
+                    m.aiState = if (hidden) MonsterAIState.SEARCH else MonsterAIState.PATROL
+                }
                 continue
             }
 
@@ -760,13 +916,36 @@ class GameSimulation(
                         0.55f,
                         tunnelGateUnlocked
                     )
-                    // Unstuck helper: pick next waypoint if blocked by wall during patrol
-                    if (m.aiState != MonsterAIState.CHASE && abs(nx - m.x) < 0.005f && abs(nz - m.z) < 0.005f) {
-                        m.waypointIndex = (m.waypointIndex + 1) % WorldMap.patrolWaypoints.size
+                    val moved = sqrt((nx - m.x) * (nx - m.x) + (nz - m.z) * (nz - m.z))
+                    if (moved < speed * dt * 0.22f) {
+                        m.stuckTimer += dt
+                        // Sidestep perpendicular to target direction to slide around corners & beds
+                        val perpX = -tz / td
+                        val perpZ = tx / td
+                        val sideSign = if ((m.id.hashCode() and 1) == 0) 1f else -1f
+                        val (sx, sz) = WorldMap.resolveCollision(
+                            nx, m.y, nz,
+                            nx + perpX * speed * dt * sideSign,
+                            nz + perpZ * speed * dt * sideSign,
+                            0.55f,
+                            tunnelGateUnlocked
+                        )
+                        m.x = sx
+                        m.z = sz
+                        if (m.stuckTimer > 1.2f && m.aiState != MonsterAIState.CHASE) {
+                            m.waypointIndex = (m.waypointIndex + 1 + rnd.nextInt(3)) % WorldMap.patrolWaypoints.size
+                            m.stuckTimer = 0f
+                        }
+                    } else {
+                        m.stuckTimer = 0f
+                        m.x = nx
+                        m.z = nz
                     }
-                    m.x = nx
-                    m.z = nz
-                    m.yaw = atan2(tx, tz) * 180f / PI.toFloat()
+                    val targetYaw = atan2(tx, tz) * 180f / PI.toFloat()
+                    var diffYaw = (targetYaw - m.yaw) % 360f
+                    if (diffYaw > 180f) diffYaw -= 360f
+                    if (diffYaw < -180f) diffYaw += 360f
+                    m.yaw += diffYaw * (dt * 7.5f).coerceAtMost(1f)
                     m.animTime += dt * speed * 1.9f
                 }
             }
@@ -817,9 +996,14 @@ class GameSimulation(
     }
 
     private fun updateSpatialAudio() {
-        val closest = monsters.minByOrNull {
+        val closest = monsters.filter { it.banishTimer <= 0f }.minByOrNull {
             sqrt((it.x - playerX) * (it.x - playerX) + (it.z - playerZ) * (it.z - playerZ))
-        } ?: return
+        } ?: run {
+            audio?.monsterProximity = 0f
+            audio?.monsterGrowlLevel = 0f
+            audio?.mood = if (currentZone == MapZone.AREA_RITUAL) MusicMood.RITUAL else MusicMood.EXPLORE
+            return
+        }
 
         val dx = closest.x - playerX
         val dz = closest.z - playerZ
@@ -859,11 +1043,18 @@ class GameSimulation(
     }
 
     fun snapshot(): GameHudSnapshot {
-        val nearest = monsters.minOfOrNull {
+        val activeMonsters = monsters.filter { it.banishTimer <= 0f }
+        val nearest = activeMonsters.minOfOrNull {
             sqrt((it.x - playerX) * (it.x - playerX) + (it.z - playerZ) * (it.z - playerZ))
         } ?: 99f
-        val activeState = monsters.firstOrNull { it.aiState == MonsterAIState.CHASE }?.aiState
-            ?: monsters.firstOrNull()?.aiState ?: MonsterAIState.PATROL
+        val activeState = activeMonsters.firstOrNull { it.aiState == MonsterAIState.CHASE }?.aiState
+            ?: activeMonsters.firstOrNull()?.aiState ?: MonsterAIState.PATROL
+        val focusMonster = if (combatHudTimer > 0f) {
+            monsters.firstOrNull { it.id == lastHitMonsterId && it.banishTimer <= 0f }
+        } else {
+            activeMonsters.minByOrNull { sqrt((it.x - playerX) * (it.x - playerX) + (it.z - playerZ) * (it.z - playerZ)) }
+                ?.takeIf { sqrt((it.x - playerX) * (it.x - playerX) + (it.z - playerZ) * (it.z - playerZ)) < 12f }
+        }
 
         val missions = listOf(
             MissionItem("m_key", "Kunci Gerbang Besi (Desa)", inventory.contains(ItemType.HOUSE_KEY) || tunnelGateUnlocked),
@@ -904,7 +1095,17 @@ class GameSimulation(
             playerX = playerX,
             playerY = playerY,
             playerZ = playerZ,
-            playerYaw = playerYaw
+            playerYaw = playerYaw,
+            hidingType = currentHidingType,
+            equippedWeapon = equippedWeapon,
+            unlockedWeapons = WeaponType.entries.filter { it in unlockedWeapons },
+            weaponSwingProgress = (1f - (weaponSwingTimer / 0.36f)).coerceIn(0f, 1f).let { if (weaponSwingTimer > 0f) it else 0f },
+            weaponBlastFlash = weaponBlastFlash,
+            hitConfirmFlash = hitConfirmFlash,
+            nearestMonsterHp = focusMonster?.hp ?: 0,
+            nearestMonsterMaxHp = focusMonster?.maxHp ?: 0,
+            nearestMonsterName = focusMonster?.type?.displayName ?: "",
+            monstersDefeated = monstersDefeated
         )
     }
 }

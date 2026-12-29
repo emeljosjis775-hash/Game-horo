@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.FlashlightOn
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
@@ -81,6 +82,7 @@ import com.example.data.QuickChatType
 import com.example.data.RoomMessage
 import com.example.engine.GameHudSnapshot
 import com.example.engine.GameSimulation
+import com.example.engine.HidingSpotType
 import com.example.engine.HorrorGLRenderer
 import com.example.engine.ItemType
 import com.example.engine.MatchPhase
@@ -184,16 +186,46 @@ fun GameScreen(
             modifier = Modifier.fillMaxSize()
         )
 
-        // Atmospheric & feedback overlays (Damage, Restrained Jump-Scare, Hiding Peephole)
+        // Atmospheric & feedback overlays (Damage, Restrained Jump-Scare, Under-Bed / Wardrobe Hiding)
         if (hudSnapshot.hidden) {
+            if (hudSnapshot.hidingType == HidingSpotType.UNDER_BED) {
+                // Looking out horizontally underneath bed frame
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to ObsidianBg,
+                                0.30f to ObsidianBg.copy(alpha = 0.96f),
+                                0.36f to Color.Transparent,
+                                0.78f to Color.Transparent,
+                                0.95f to ObsidianBg.copy(alpha = 0.78f),
+                                1.0f to ObsidianBg
+                            )
+                        )
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.radialGradient(
+                                0.28f to Color.Transparent,
+                                0.62f to ObsidianBg.copy(alpha = 0.88f),
+                                1.0f to ObsidianBg
+                            )
+                        )
+                )
+            }
+        }
+        if (hudSnapshot.weaponBlastFlash > 0.02f) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(
                         Brush.radialGradient(
-                            0.28f to Color.Transparent,
-                            0.62f to ObsidianBg.copy(alpha = 0.88f),
-                            1.0f to ObsidianBg
+                            0.10f to LanternAmberBright.copy(alpha = (hudSnapshot.weaponBlastFlash * 0.42f).coerceAtMost(0.45f)),
+                            0.72f to Color.Transparent
                         )
                     )
             )
@@ -212,10 +244,24 @@ fun GameScreen(
             )
         }
 
-        // Subtle center reticle
+        // Subtle center reticle with combat hit-confirm flash
         if (!paused && !hudSnapshot.hidden) {
-            Canvas(modifier = Modifier.align(Alignment.Center).size(12.dp)) {
-                drawCircle(Color.White.copy(alpha = 0.55f), radius = 2.5.dp.toPx())
+            val hit = hudSnapshot.hitConfirmFlash
+            Canvas(modifier = Modifier.align(Alignment.Center).size(22.dp)) {
+                drawCircle(
+                    color = if (hit > 0.1f) LanternAmberBright else Color.White.copy(alpha = 0.58f),
+                    radius = (2.6f + hit * 1.4f).dp.toPx()
+                )
+                if (hit > 0.08f) {
+                    val c = Offset(size.width / 2f, size.height / 2f)
+                    val s = 6.dp.toPx()
+                    val g = 3.dp.toPx()
+                    val hc = RitualCrimsonBright.copy(alpha = hit.coerceAtMost(1f))
+                    drawLine(hc, Offset(c.x - s, c.y - s), Offset(c.x - g, c.y - g), strokeWidth = 2.dp.toPx())
+                    drawLine(hc, Offset(c.x + s, c.y - s), Offset(c.x + g, c.y - g), strokeWidth = 2.dp.toPx())
+                    drawLine(hc, Offset(c.x - s, c.y + s), Offset(c.x - g, c.y + g), strokeWidth = 2.dp.toPx())
+                    drawLine(hc, Offset(c.x + s, c.y + s), Offset(c.x + g, c.y + g), strokeWidth = 2.dp.toPx())
+                }
             }
         }
 
@@ -381,10 +427,34 @@ fun GameScreen(
                             )
                         }
                     }
+                    if (hudSnapshot.nearestMonsterMaxHp > 0 && hudSnapshot.nearestMonsterHp > 0) {
+                        Surface(
+                            color = ObsidianSurface.copy(alpha = 0.86f),
+                            border = BorderStroke(1.dp, RitualCrimsonBright.copy(alpha = 0.8f)),
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp).width(156.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    "${hudSnapshot.nearestMonsterName.uppercase()} • ${hudSnapshot.nearestMonsterHp}/${hudSnapshot.nearestMonsterMaxHp}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = RitualCrimsonBright
+                                )
+                                LinearProgressIndicator(
+                                    progress = { (hudSnapshot.nearestMonsterHp.toFloat() / hudSnapshot.nearestMonsterMaxHp.toFloat()).coerceIn(0f, 1f) },
+                                    color = RitualCrimsonBright,
+                                    trackColor = ObsidianBg,
+                                    modifier = Modifier.fillMaxWidth().height(5.dp).padding(top = 2.dp)
+                                )
+                            }
+                        }
+                    }
                     if (hudSnapshot.hidden) {
                         Surface(color = ObsidianSurface.copy(alpha = 0.9f), shape = RoundedCornerShape(6.dp)) {
                             Text(
-                                stringResource(R.string.hud_hidden_label),
+                                if (hudSnapshot.hidingType == HidingSpotType.UNDER_BED) "BERSEMBUNYI DI KOLONG KASUR" else stringResource(R.string.hud_hidden_label),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = SpectralTealBright,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
@@ -563,13 +633,57 @@ fun GameScreen(
                 }
             }
 
-            // --- BOTTOM RIGHT: Ergonomic Action Buttons (Flashlight, Sprint, Crouch, Jump) ---
+            // --- BOTTOM RIGHT: Weapon Switch + Attack + Action Buttons ---
             Column(
                 modifier = Modifier.align(Alignment.BottomEnd).padding(bottom = 6.dp, end = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
                 horizontalAlignment = Alignment.End
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                // Weapon switcher chip (tap to cycle unlocked weapons)
+                if (!hudSnapshot.hidden && !hudSnapshot.downed) {
+                    Surface(
+                        color = ObsidianSurface.copy(alpha = 0.85f),
+                        border = BorderStroke(1.dp, LanternAmber.copy(alpha = 0.7f)),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .clickable(enabled = hudSnapshot.unlockedWeapons.size > 1) { sim.cycleWeapon() }
+                            .testTag("hud_weapon_switch_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(Icons.Filled.Security, contentDescription = "Senjata", tint = LanternAmberBright, modifier = Modifier.size(16.dp))
+                            val suffix = if (hudSnapshot.unlockedWeapons.size > 1) " (${hudSnapshot.unlockedWeapons.size})" else ""
+                            Text(
+                                "${hudSnapshot.equippedWeapon.displayName}$suffix",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MistText
+                            )
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    // Attack Button (SERANG)
+                    Surface(
+                        color = RitualCrimson.copy(alpha = if (hudSnapshot.hidden) 0.35f else 0.92f),
+                        border = BorderStroke(1.5.dp, RitualCrimsonBright),
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .size(62.dp)
+                            .clickable(enabled = !hudSnapshot.hidden && !hudSnapshot.downed) { sim.attackWithWeapon() }
+                            .testTag("hud_attack_button")
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Icon(Icons.Filled.Security, contentDescription = "Serang Monster", tint = MistText, modifier = Modifier.size(20.dp))
+                            Text("SERANG", style = MaterialTheme.typography.labelSmall, color = MistText)
+                        }
+                    }
                     ActionRoundButton(
                         label = "Senter",
                         active = hudSnapshot.flashlightOn,
@@ -591,7 +705,7 @@ fun GameScreen(
                         Text("↑", style = MaterialTheme.typography.titleLarge, color = MistText)
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ActionRoundButton(
                         label = "Jongkok",
                         active = hudSnapshot.crouching,

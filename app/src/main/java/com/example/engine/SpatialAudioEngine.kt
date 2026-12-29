@@ -40,6 +40,9 @@ class SpatialAudioEngine {
     @Volatile private var thunderTrigger = 0f
     @Volatile private var scareTrigger = 0f
     @Volatile private var ritualTrigger = 0f
+    @Volatile private var swingTrigger = 0f
+    @Volatile private var hitTrigger = 0f
+    @Volatile private var banishTrigger = 0f
 
     fun start() {
         if (!running.compareAndSet(false, true)) return
@@ -87,6 +90,7 @@ class SpatialAudioEngine {
             var scarePhase = 0.0
             var clickPhase = 0.0
             var pickupPhase = 0.0
+            var hitPhase = 0.0
             val dt = 1.0 / sampleRate
 
             while (running.get()) {
@@ -187,8 +191,27 @@ class SpatialAudioEngine {
                         ritualSample = (sin(2.0 * PI * 110.0 * t) * 0.5 + sin(2.0 * PI * 165.0 * t) * 0.35 + sin(2.0 * PI * 277.0 * t) * 0.15) * ritualTrigger * 0.45 * musV
                         ritualTrigger *= 0.9999f
                     }
+                    // Weapon swing whoosh
+                    var swingSample = 0.0
+                    if (swingTrigger > 0.001f) {
+                        swingSample = (noise * 0.5 + sin(2.0 * PI * (180.0 + swingTrigger * 260.0) * t) * 0.25) * swingTrigger * 0.36 * sxV
+                        swingTrigger *= 0.9986f
+                    }
+                    // Monster hit meaty thud
+                    var hitSample = 0.0
+                    if (hitTrigger > 0.001f) {
+                        hitPhase += (95.0 + hitTrigger * 160.0) * dt
+                        hitSample = (sin(2.0 * PI * hitPhase) * 0.72 + noise * 0.35) * hitTrigger * 0.52 * sxV
+                        hitTrigger *= 0.9988f
+                    }
+                    // Monster banished harmonic chord
+                    var banishSample = 0.0
+                    if (banishTrigger > 0.001f) {
+                        banishSample = (sin(2.0 * PI * 220.0 * t) * 0.4 + sin(2.0 * PI * 330.0 * t) * 0.35 + sin(2.0 * PI * 440.0 * t) * 0.25) * banishTrigger * 0.42 * sxV
+                        banishTrigger *= 0.99978f
+                    }
 
-                    val mono = (wind + rain) * sxV + drone + heart + stepSample + clickSample + pickupSample + thunderSample + scareSample + ritualSample
+                    val mono = (wind + rain) * sxV + drone + heart + stepSample + clickSample + pickupSample + thunderSample + scareSample + ritualSample + swingSample + hitSample + banishSample
                     val outL = ((mono + growl * leftPan) * mv).coerceIn(-0.98, 0.98)
                     val outR = ((mono + growl * rightPan) * mv).coerceIn(-0.98, 0.98)
                     pcm[i * 2] = (outL * 32767.0).toInt().toShort()
@@ -227,6 +250,18 @@ class SpatialAudioEngine {
 
     fun triggerRitualGong() {
         ritualTrigger = 1f
+    }
+
+    fun triggerWeaponSwing() {
+        swingTrigger = 1f
+    }
+
+    fun triggerMonsterHit() {
+        hitTrigger = 1f
+    }
+
+    fun triggerMonsterBanish() {
+        banishTrigger = 1f
     }
 
     fun stop() {

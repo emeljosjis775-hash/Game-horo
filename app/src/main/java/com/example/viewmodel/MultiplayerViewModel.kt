@@ -132,6 +132,27 @@ class MultiplayerViewModel(
         }
     }
 
+    fun deleteRoom(room: GameRoom) {
+        viewModelScope.launch {
+            _busy.value = true
+            repository.deleteRoomCompletely(room)
+                .onSuccess {
+                    if (_activeRoomId.value == room.id) _activeRoomId.value = null
+                }
+                .onFailure {
+                    _errorMessage.value = it.localizedMessage ?: "Gagal menghapus room."
+                }
+            _busy.value = false
+        }
+    }
+
+    fun pingHeartbeat() {
+        val roomId = _activeRoomId.value ?: return
+        viewModelScope.launch {
+            repository.pingRoomHeartbeat(roomId)
+        }
+    }
+
     fun toggleReady(currentReady: Boolean) {
         val roomId = _activeRoomId.value ?: return
         viewModelScope.launch {
