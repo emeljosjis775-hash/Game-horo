@@ -1,0 +1,108 @@
+{
+  "entities": {
+    "GameRoom": {
+      "title": "GameRoom",
+      "description": "Online horror survival multiplayer room state synchronized in real time.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "description": "6-character alphanumeric room invite code." },
+        "name": { "type": "string", "description": "Room display title (3..32 chars)." },
+        "hostId": { "type": "string", "description": "UID of the room host creator." },
+        "hostName": { "type": "string", "description": "Display name of the host." },
+        "privateRoom": { "type": "boolean", "description": "True if hidden from public room browser." },
+        "status": { "type": "string", "enum": ["WAITING", "PLAYING", "VICTORY", "DEFEAT"], "description": "Current room lifecycle state." },
+        "maxPlayers": { "type": "integer", "description": "Maximum allowed players (2..4)." },
+        "memberUids": { "type": "array", "description": "Bounded list (1..4) of joined player UIDs." },
+        "playerCount": { "type": "integer", "description": "Current number of joined players (1..4)." },
+        "difficulty": { "type": "string", "enum": ["NORMAL", "HARD", "NIGHTMARE"], "description": "Match difficulty." },
+        "monsterX": { "type": "number", "description": "Host-synced primary monster X world position." },
+        "monsterZ": { "type": "number", "description": "Host-synced primary monster Z world position." },
+        "monsterState": { "type": "string", "enum": ["PATROL", "INVESTIGATE", "CHASE", "ATTACK", "SEARCH", "STUNNED"], "description": "Host-synced monster AI state." },
+        "ritualProgress": { "type": "integer", "description": "Number of ritual relics placed (0..3)." },
+        "generatorOn": { "type": "boolean", "description": "Whether the generator fuse is installed and active." },
+        "collectedItemIds": { "type": "array", "description": "Bounded list (max 30) of collected world item IDs." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp updated via FieldValue.serverTimestamp()." }
+      },
+      "required": ["code", "name", "hostId", "hostName", "privateRoom", "status", "maxPlayers", "memberUids", "playerCount", "difficulty", "monsterX", "monsterZ", "monsterState", "ritualProgress", "generatorOn", "collectedItemIds", "createdAt", "updatedAt"]
+    },
+    "RoomPlayer": {
+      "title": "RoomPlayer",
+      "description": "Real-time player avatar, readiness, health, revive, and voice-activity state inside a multiplayer room.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Authenticated UID of the player." },
+        "roomId": { "type": "string", "description": "Parent room document ID." },
+        "displayName": { "type": "string", "description": "Player name shown in lobby and overhead tag." },
+        "ready": { "type": "boolean", "description": "Whether the player is ready to start." },
+        "x": { "type": "number", "description": "World X position." },
+        "y": { "type": "number", "description": "World Y position." },
+        "z": { "type": "number", "description": "World Z position." },
+        "yaw": { "type": "number", "description": "Facing yaw in degrees." },
+        "hp": { "type": "integer", "description": "Health points (0..100)." },
+        "stamina": { "type": "integer", "description": "Stamina points (0..100)." },
+        "crouching": { "type": "boolean", "description": "Crouching stealth state." },
+        "sprinting": { "type": "boolean", "description": "Sprinting state." },
+        "flashlightOn": { "type": "boolean", "description": "Flashlight beam toggle." },
+        "hidden": { "type": "boolean", "description": "Inside hiding cabinet." },
+        "downed": { "type": "boolean", "description": "Downed awaiting teammate revive." },
+        "alive": { "type": "boolean", "description": "Still alive in match." },
+        "bleedOutSec": { "type": "integer", "description": "Seconds remaining before elimination (0..60)." },
+        "reviveProgress": { "type": "integer", "description": "Revive progress percent (0..100)." },
+        "voiceActive": { "type": "boolean", "description": "Local microphone activity pulse." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "roomId", "displayName", "ready", "x", "y", "z", "yaw", "hp", "stamina", "crouching", "sprinting", "flashlightOn", "hidden", "downed", "alive", "bleedOutSec", "reviveProgress", "voiceActive", "createdAt", "updatedAt"]
+    },
+    "RoomMessage": {
+      "title": "RoomMessage",
+      "description": "Quick chat and tactical signal messages exchanged by players inside a room.",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string", "description": "Authenticated UID of sender." },
+        "senderName": { "type": "string", "description": "Display name of sender." },
+        "text": { "type": "string", "description": "Message body (1..120 chars)." },
+        "quickType": { "type": "string", "enum": ["HELP", "MONSTER", "KEY", "REVIVE", "RITUAL", "CHAT"], "description": "Quick chat category." },
+        "memberUids": { "type": "array", "description": "Denormalized room member UIDs (1..4) for scoped list queries." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["senderId", "senderName", "text", "quickType", "memberUids", "createdAt"]
+    },
+    "PlayerProfile": {
+      "title": "PlayerProfile",
+      "description": "Owner-isolated player survival statistics and preferences.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Authenticated UID matching document ID." },
+        "displayName": { "type": "string", "description": "Player name (1..40 chars)." },
+        "matchesPlayed": { "type": "integer", "description": "Total completed matches." },
+        "wins": { "type": "integer", "description": "Total victories." },
+        "revives": { "type": "integer", "description": "Total teammates revived." },
+        "bestTimeSec": { "type": "integer", "description": "Fastest victory duration in seconds (0 if none)." },
+        "graphicsQuality": { "type": "string", "enum": ["LOW", "MEDIUM", "HIGH", "ULTRA"], "description": "Preferred graphics preset." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "displayName", "matchesPlayed", "wins", "revives", "bestTimeSec", "graphicsQuality", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/GameRoom" },
+      "description": "Multiplayer rooms supporting public lobby listing, private room invite codes, host-synced monster state, and cooperative progress."
+    },
+    "/rooms/{roomId}/players/{playerId}": {
+      "schema": { "$ref": "#/entities/RoomPlayer" },
+      "description": "Per-player live sync document read directly by fellow room members."
+    },
+    "/rooms/{roomId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/RoomMessage" },
+      "description": "Immutable room quick-chat and tactical signal messages."
+    },
+    "/player_profiles/{userId}": {
+      "schema": { "$ref": "#/entities/PlayerProfile" },
+      "description": "Private owner-only survival stats and preferred graphics settings."
+    }
+  }
+}

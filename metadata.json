@@ -1,0 +1,6 @@
+{
+  "name": "Desa Kelam",
+  "description": "Game horor survival 3D realistis dengan mode singleplayer dan multiplayer online real-time berlatar desa terbengkalai berkabut.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
